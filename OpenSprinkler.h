@@ -367,8 +367,7 @@ public:
 
 	static unsigned char iopts[]; // integer options
 	static const char*sopts[]; // string options
-	static unsigned char station_bits[];     // station activation bits. each byte corresponds to a board (8 stations)
-																	// first byte-> master controller, second byte-> ext. board 1, and so on
+	static unsigned char station_bits[];     // station activation bits, packed by station ID
 	static unsigned char applied_station_bits[]; // outputs that have completed physical transition sequencing
 	static unsigned char bundle_station_bits[];  // outputs currently claimed by active bundle stations
 	// Note: the following attribute bytes are for backward compatibility
@@ -377,7 +376,7 @@ public:
 	static unsigned char attrib_mas3[];
 	static unsigned char attrib_mas4[];
 	// Per-sensor per-board ignore mask. attrib_igs[i] is for sensor i+1.
-	static unsigned char attrib_igs[NUM_SENSORS][MAX_NUM_BOARDS];
+	static unsigned char attrib_igs[NUM_SENSORS][MAX_NUM_STATION_BYTES];
 	static unsigned char attrib_igrd[];
 	static unsigned char attrib_dis[];
 	static unsigned char attrib_spe[];
@@ -515,7 +514,7 @@ public:
 	static void lcd_set_contrast();
 	static void flash_screen();
 	static void toggle_screen_led();
-	static void toggle_sys_led();
+	static void toggle_sys_led(bool display_off);
 	static void set_screen_led(unsigned char status);
 
 	#if defined(BOOT_MENU_V2)

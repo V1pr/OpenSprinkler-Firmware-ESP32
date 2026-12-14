@@ -43,6 +43,8 @@ test-api: test-board-profiles test-hardware-detection test-storage-files test-sp
 test-board-profiles:
 	@set -e; output=$$(mktemp); trap 'rm -f "$$output"' EXIT; \
 		$(CXX) -std=gnu++14 -I. tests/board_profile_test.cpp boards/board_profile.cpp -o "$$output"; \
+		"$$output"; \
+		$(CXX) -std=gnu++14 -DOS4_ESP32C5=1 -I. tests/board_profile_test.cpp boards/board_profile.cpp -o "$$output"; \
 		"$$output"
 
 .PHONY: test-flow-rate-window
@@ -54,7 +56,9 @@ test-flow-rate-window:
 .PHONY: test-hardware-detection
 test-hardware-detection:
 	@set -e; output=$$(mktemp); trap 'rm -f "$$output"' EXIT; \
-		$(CXX) -std=gnu++14 -I. tests/hardware_detection_test.cpp boards/hardware_detection.cpp -o "$$output"; \
+		$(CXX) -std=gnu++14 -DOS4_ESP32C5=1 -DOS4_C5_MAIN_IO_DRIVER=PCA9555 -I. tests/hardware_detection_test.cpp boards/hardware_detection.cpp -o "$$output"; \
+		"$$output"; \
+		$(CXX) -std=gnu++14 -DOS4_ESP32C5=1 -DOS4_C5_MAIN_IO_DRIVER=PCF8574 -DTEST_OS4_MAIN_IO_PCF8574 -I. tests/hardware_detection_test.cpp boards/hardware_detection.cpp -o "$$output"; \
 		"$$output"
 
 .PHONY: test-storage-files

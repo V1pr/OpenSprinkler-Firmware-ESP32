@@ -32,6 +32,16 @@ HardwareDetection detect() {
 	return detect_hardware(probe_i2c, probe_revision1);
 }
 
+HardwareDetection detect_os4() {
+	return detect_os4_hardware(probe_i2c);
+}
+
+#if defined(TEST_OS4_MAIN_IO_PCF8574)
+constexpr DriverKind TEST_OS4_MAIN_IO_DRIVER = DRIVER_PCF8574;
+#else
+constexpr DriverKind TEST_OS4_MAIN_IO_DRIVER = DRIVER_PCA9555;
+#endif
+
 void check_driver(const HardwareDetection& result, uint8_t revision, PowerType power,
 	ProfileId profile, DriverKind driver, uint8_t address) {
 	assert(result.revision == revision);
@@ -108,8 +118,9 @@ int main() {
 	assert(probe_count == 4);
 
 	reset_probes();
-	result = detect_os4_hardware(probe_i2c);
-	check_driver(result, 0, POWER_AC, PROFILE_OS_40, DRIVER_PCA9555,
+	present[MAIN_IO_EXPANDER_ADDRESS] = true;
+	result = detect_os4();
+	check_driver(result, 0, POWER_AC, PROFILE_OS_40, TEST_OS4_MAIN_IO_DRIVER,
 		MAIN_IO_EXPANDER_ADDRESS);
 	assert(!result.separate_main_io);
 	assert(!result.initialize_usb_pd);
@@ -118,11 +129,16 @@ int main() {
 	reset_probes();
 	present[CH224_ADDRESS] = true;
 	present[CH224_ADDRESS + 1] = true;
-	result = detect_os4_hardware(probe_i2c);
-	check_driver(result, 0, POWER_DC, PROFILE_OS_40, DRIVER_PCA9555,
+	result = detect_os4();
+	check_driver(result, 0, POWER_DC, PROFILE_OS_40, TEST_OS4_MAIN_IO_DRIVER,
 		MAIN_IO_EXPANDER_ADDRESS);
 	assert(result.initialize_usb_pd);
 	assert(probe_count == 2);
+
+	reset_probes();
+	result = detect_os4();
+	check_driver(result, 0, POWER_AC, PROFILE_OS_40, TEST_OS4_MAIN_IO_DRIVER,
+		MAIN_IO_EXPANDER_ADDRESS);
 
 	return 0;
 }

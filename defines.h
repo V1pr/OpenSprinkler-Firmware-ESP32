@@ -22,7 +22,7 @@
  */
 #pragma once
 
-//#define ENABLE_DEBUG  // enable serial debug
+#define ENABLE_DEBUG  // enable serial debug
 #define SERIAL_DEBUG // enable debug for OTF
 
 #define TMP_BUFFER_SIZE       320   // scratch buffer size
@@ -180,7 +180,12 @@ enum {
 #endif
 
 #define MAX_NUM_BOARDS    (1+MAX_EXT_BOARDS)  // maximum number of 8-zone boards including expanders
+#if defined(OS4_ESP32C5)
+#define MAX_NUM_STATIONS  (MAX_NUM_BOARDS*8+2) // includes two direct-GPIO zones
+#else
 #define MAX_NUM_STATIONS  (MAX_NUM_BOARDS*8)  // maximum number of stations
+#endif
+#define MAX_NUM_STATION_BYTES ((MAX_NUM_STATIONS+7)/8)
 #define MAX_PROGRAMMED_DURATION 64800U // maximum stored/manual/remote-command duration (18 hours)
 #define MAX_RUNTIME_DURATION (7UL * 24UL * 60UL * 60UL) // maximum effective station run time after adjustments
 #define STATION_NAME_SIZE 32    // maximum number of characters in each station name
@@ -449,24 +454,24 @@ enum {
 	#define RTC_I2CADDR      osboard::RTC_ADDRESS
 	#define CH224_I2CADDR    osboard::CH224_ADDRESS
 
-	#define PIN_CURR_SENSE   osboard::OS40_CURRENT_SENSE_PIN
-	#define PIN_FLASH_CS     osboard::OS40_EXTERNAL_FLASH_CS_PIN
-	#define PIN_ETHER_IRQ    osboard::OS40_ETHERNET_IRQ_PIN
-	#define PIN_ETHER_RESET  osboard::OS40_ETHERNET_RESET_PIN
-	#define PIN_ETHER_CS     osboard::OS40_ETHERNET_CS_PIN
-	#define PIN_SPI_MOSI     osboard::OS40_SPI_MOSI_PIN
-	#define PIN_SPI_MISO     osboard::OS40_SPI_MISO_PIN
-	#define PIN_SPI_SCK      osboard::OS40_SPI_CLOCK_PIN
-	#define PIN_I2C_SCL      osboard::OS40_I2C_CLOCK_PIN
-	#define PIN_I2C_SDA      osboard::OS40_I2C_DATA_PIN
+	#define PIN_CURR_SENSE   osboard::OS40_PINOUT.current_sense
+	#define PIN_FLASH_CS     osboard::OS40_PINOUT.external_flash_cs
+	#define PIN_ETHER_IRQ    osboard::OS40_PINOUT.ethernet_irq
+	#define PIN_ETHER_RESET  osboard::OS40_PINOUT.ethernet_reset
+	#define PIN_ETHER_CS     osboard::OS40_PINOUT.ethernet_cs
+	#define PIN_SPI_MOSI     osboard::OS40_PINOUT.spi_mosi
+	#define PIN_SPI_MISO     osboard::OS40_PINOUT.spi_miso
+	#define PIN_SPI_SCK      osboard::OS40_PINOUT.spi_clock
+	#define PIN_I2C_SCL      osboard::OS40_PINOUT.i2c_scl
+	#define PIN_I2C_SDA      osboard::OS40_PINOUT.i2c_sda
 	#define ETHER_SPI_CLOCK  osboard::ETHERNET_SPI_CLOCK_HZ
 	#define ETHER_BUFFER_SIZE 4096
 	#define ETHER_BUFFER_ALLOC_SIZE ETHER_BUFFER_SIZE
 	#define PIN_FREE_LIST    {}
 
 	#define USE_DISPLAY
-	#define USE_SSD1306
-	// #define USE_SH1106 // 1.3" OLED display
+	//#define USE_SSD1306
+	#define USE_SH1106 // 1.3" OLED display
 
 #elif defined(OSPI) // for OSPi
 

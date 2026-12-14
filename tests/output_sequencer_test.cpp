@@ -59,5 +59,14 @@ int main() {
 	transition = sequencer.advance(desired, nullptr, applied, 16, 0x000000EAUL);
 	assert(transition.rising_sid == 1);
 
+	uint8_t direct_desired[2] = {0, 0x03};
+	uint8_t direct_applied[2] = {};
+	OutputSequencer direct_sequencer;
+	transition = direct_sequencer.advance(direct_desired, nullptr, direct_applied, 10, 2000);
+	assert(transition.changed && transition.rising_sid == 8);
+	direct_sequencer.complete_rise(2000);
+	transition = direct_sequencer.advance(direct_desired, nullptr, direct_applied, 10, 2250);
+	assert(transition.changed && transition.rising_sid == 9);
+
 	return 0;
 }

@@ -56,9 +56,9 @@ unsigned char OpenSprinkler::hw_rev;
 unsigned char OpenSprinkler::nboards;
 unsigned char OpenSprinkler::nstations;
 unsigned char OpenSprinkler::nsensors;
-unsigned char OpenSprinkler::station_bits[MAX_NUM_BOARDS];
-unsigned char OpenSprinkler::applied_station_bits[MAX_NUM_BOARDS];
-unsigned char OpenSprinkler::bundle_station_bits[MAX_NUM_BOARDS];
+unsigned char OpenSprinkler::station_bits[MAX_NUM_STATION_BYTES];
+unsigned char OpenSprinkler::applied_station_bits[MAX_NUM_STATION_BYTES];
+unsigned char OpenSprinkler::bundle_station_bits[MAX_NUM_STATION_BYTES];
 unsigned char OpenSprinkler::engage_booster;
 uint16_t OpenSprinkler::baseline_current;
 
@@ -145,15 +145,15 @@ byte current_submenu_item = 0;
 #endif
 
 // todo future: the following attribute bytes are for backward compatibility
-unsigned char OpenSprinkler::attrib_mas[MAX_NUM_BOARDS];
-unsigned char OpenSprinkler::attrib_mas2[MAX_NUM_BOARDS];
-unsigned char OpenSprinkler::attrib_mas3[MAX_NUM_BOARDS];
-unsigned char OpenSprinkler::attrib_mas4[MAX_NUM_BOARDS];
-unsigned char OpenSprinkler::attrib_igs[NUM_SENSORS][MAX_NUM_BOARDS];
-unsigned char OpenSprinkler::attrib_igrd[MAX_NUM_BOARDS];
-unsigned char OpenSprinkler::attrib_dis[MAX_NUM_BOARDS];
-unsigned char OpenSprinkler::attrib_spe[MAX_NUM_BOARDS];
-unsigned char OpenSprinkler::attrib_bundle[MAX_NUM_BOARDS];
+unsigned char OpenSprinkler::attrib_mas[MAX_NUM_STATION_BYTES];
+unsigned char OpenSprinkler::attrib_mas2[MAX_NUM_STATION_BYTES];
+unsigned char OpenSprinkler::attrib_mas3[MAX_NUM_STATION_BYTES];
+unsigned char OpenSprinkler::attrib_mas4[MAX_NUM_STATION_BYTES];
+unsigned char OpenSprinkler::attrib_igs[NUM_SENSORS][MAX_NUM_STATION_BYTES];
+unsigned char OpenSprinkler::attrib_igrd[MAX_NUM_STATION_BYTES];
+unsigned char OpenSprinkler::attrib_dis[MAX_NUM_STATION_BYTES];
+unsigned char OpenSprinkler::attrib_spe[MAX_NUM_STATION_BYTES];
+unsigned char OpenSprinkler::attrib_bundle[MAX_NUM_STATION_BYTES];
 unsigned char OpenSprinkler::attrib_grp[MAX_NUM_STATIONS];
 unsigned char OpenSprinkler::masters[NUM_MASTER_ZONES][NUM_MASTER_OPTS];
 time_os_t OpenSprinkler::masters_last_on[NUM_MASTER_ZONES];
@@ -166,6 +166,22 @@ extern const char* user_agent_string;
 extern unsigned char curr_alert_sid;
 
 namespace {
+
+uint8_t direct_zone_count() {
+	uint8_t count = 0;
+	for (uint8_t index = 0; index < 2; index++) {
+		if (osboard::active().direct_zone_pins[index] != osboard::UNUSED_PIN) count++;
+	}
+	return count;
+}
+
+uint8_t station_count_for_boards(uint8_t board_count) {
+	return static_cast<uint8_t>(board_count * 8 + direct_zone_count());
+}
+
+uint8_t station_byte_count(uint8_t station_count) {
+	return static_cast<uint8_t>((station_count + 7) / 8);
+}
 
 OutputSequencer output_sequencer;
 bool bundle_output_dirty = true;
@@ -856,20 +872,35 @@ void OpenSprinkler::begin() {
 #elif defined(ESP32)
 	osboard::select(osboard::PROFILE_OS_40);
 	// Keep the shared SPI bus idle until external flash support is initialized.
-	pinMode(PIN_FLASH_CS, OUTPUT);
-	digitalWrite(PIN_FLASH_CS, HIGH);
+	if (PIN_FLASH_CS != osboard::UNUSED_PIN) {
+		pinMode(PIN_FLASH_CS, OUTPUT);
+		digitalWrite(PIN_FLASH_CS, HIGH);
+	}
 	Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL);
 	const osboard::HardwareDetection hardware =
 		osboard::detect_os4_hardware(probe_i2c_address);
 	hw_type = hardware.power_type;
 	osboard::select(hardware.profile);
 
+	for (uint8_t index = 0; index < 2; index++) {
+		const uint8_t pin = osboard::active().direct_zone_pins[index];
+		if (pin == osboard::UNUSED_PIN) continue;
+		pinModeExt(pin, OUTPUT);
+		digitalWriteExt(pin, osboard::active().station_logic.invert_onboard_outputs ? HIGH : LOW);
+	}
+
 	analogReadResolution(12);
-	(void)analogRead(PIN_CURR_SENSE);
-	analogSetPinAttenuation(PIN_CURR_SENSE, ADC_0db);
+	if (PIN_CURR_SENSE != osboard::UNUSED_PIN) {
+		(void)analogRead(PIN_CURR_SENSE);
+		analogSetPinAttenuation(PIN_CURR_SENSE, ADC_0db);
+	}
 
 	if(detect_i2c(hardware.driver_address)) {
-		drio = new PCA9555(hardware.driver_address);
+		if (hardware.driver_kind == osboard::DRIVER_PCF8574) {
+			drio = new PCF8574(hardware.driver_address);
+		} else {
+			drio = new PCA9555(hardware.driver_address);
+		}
 	} else {
 		// Keep GPIO wrappers safe on incomplete prototype hardware.
 		drio = new IOEXP(hardware.driver_address);
@@ -878,6 +909,8 @@ void OpenSprinkler::begin() {
 	if(drio->type == IOEXP_TYPE_9555) {
 		drio->i2c_write(NXP_CONFIG_REG, osboard::OS40_IO_CONFIG);
 		drio->i2c_write(NXP_OUTPUT_REG, osboard::OS40_IO_OUTPUT);
+	} else if (drio->type == IOEXP_TYPE_8574) {
+		drio->i2c_write(NXP_OUTPUT_REG, 0xFF);
 	}
 	if (hardware.initialize_usb_pd) usbpd.begin();
 	if (hw_type == HW_TYPE_DC) {
@@ -946,7 +979,7 @@ void OpenSprinkler::begin() {
 	nvdata.reboot_cause = REBOOT_CAUSE_POWERON;
 
 	nboards = 1;
-	nstations = nboards*8;
+	nstations = station_count_for_boards(nboards);
 
 	// set rf data pin, unless it is not being used
 	if(PIN_RFTX != 255) {
@@ -1297,13 +1330,14 @@ void OpenSprinkler::latch_apply_all_station_bits() {
  */
 void OpenSprinkler::apply_all_station_bits(void (*post_activation_callback)()) {
 	if (bundle_output_dirty) {
-		bundle_resolve(bundle_station_bits, MAX_NUM_BOARDS);
+		bundle_resolve(bundle_station_bits, MAX_NUM_STATION_BYTES);
 		bundle_output_dirty = false;
 	}
 
-	unsigned char desired_bits[MAX_NUM_BOARDS] = {};
-	unsigned char priority_bits[MAX_NUM_BOARDS] = {};
-	for (unsigned char bid = 0; bid < nboards; bid++) {
+	unsigned char desired_bits[MAX_NUM_STATION_BYTES] = {};
+	unsigned char priority_bits[MAX_NUM_STATION_BYTES] = {};
+	const uint8_t station_bytes = station_byte_count(nstations);
+	for (uint8_t bid = 0; bid < station_bytes; bid++) {
 		desired_bits[bid] = station_bits[bid] | bundle_station_bits[bid];
 	}
 	for (unsigned char mas = 0; mas < NUM_MASTER_ZONES; mas++) {
@@ -1326,7 +1360,7 @@ void OpenSprinkler::apply_all_station_bits(void (*post_activation_callback)()) {
 		}
 		if (hw_type == HW_TYPE_LATCH && transition.changed) engage_booster = true;
 
-#if defined(ESP8266) || defined(ESP32)
+#if defined(ESP8266)
 	if(hw_type==HW_TYPE_LATCH) {
 		// if controller type is latching, the control mechanism is different
 		// hence will be handled separately
@@ -1393,16 +1427,32 @@ void OpenSprinkler::apply_all_station_bits(void (*post_activation_callback)()) {
 	}
 	if(drio) {
 		uint16_t reg = drio->i2c_read(NXP_OUTPUT_REG);
-		reg = (reg & 0xFF00) | applied_station_bits[0];
+		uint8_t station_output = applied_station_bits[0];
+		if(osboard::active().station_logic.invert_main_outputs) {
+			station_output = static_cast<uint8_t>(~station_output);
+		}
+		reg = (reg & 0xFF00) | station_output;
 		drio->i2c_write(NXP_OUTPUT_REG, reg);
 	}
-	for(int i=0;i<MAX_EXT_BOARDS/2;i++) {
-		uint16_t data = ((uint16_t)applied_station_bits[i*2+2] << 8) | applied_station_bits[i*2+1];
-		if(expanders[i]->type==IOEXP_TYPE_9555) {
-			expanders[i]->i2c_write(NXP_OUTPUT_REG, data);
-		} else {
-			expanders[i]->i2c_write(NXP_OUTPUT_REG, ~data);
+	for(uint8_t i=0;i<MAX_EXT_BOARDS/2;i++) {
+		const uint8_t low_board = i * 2 + 1;
+		const uint8_t high_board = low_board + 1;
+		uint16_t data = (low_board < nboards ? applied_station_bits[low_board] : 0);
+		if (high_board < nboards) {
+			data |= static_cast<uint16_t>(applied_station_bits[high_board]) << 8;
 		}
+		const bool invert = (expanders[i]->type != IOEXP_TYPE_9555) ^
+			osboard::active().station_logic.invert_expansion_outputs;
+		if(invert) {
+			data = static_cast<uint16_t>(~data);
+		}
+		expanders[i]->i2c_write(NXP_OUTPUT_REG, data);
+	}
+	for (uint8_t index = 0; index < direct_zone_count(); index++) {
+		const uint8_t sid = static_cast<uint8_t>(nboards * 8 + index);
+		const bool on = (applied_station_bits[sid >> 3] & (1U << (sid & 7))) != 0;
+		const bool high = on != osboard::active().station_logic.invert_onboard_outputs;
+		digitalWriteExt(osboard::active().direct_zone_pins[index], high ? HIGH : LOW);
 	}
 
 	#else
@@ -1547,6 +1597,9 @@ void OpenSprinkler::sensor_resetall() {
 uint16_t OpenSprinkler::read_current(bool use_ema) {
 	static uint16_t ema = 0; // exponential moving average
 	uint16_t curr;
+#if defined(ESP32)
+	if (PIN_CURR_SENSE == osboard::UNUSED_PIN) return 0;
+#endif
 #if defined(ESP8266)
 	static float scale = -1;
 	if(scale < 0) { // assign scale upon first call of this function
@@ -1758,7 +1811,7 @@ bool OpenSprinkler::attribs_save() {
 	memset(&at, 0, sizeof(StationAttrib));
 	unsigned char ty = STN_TYPE_STANDARD, ty0;
 	bool ok = true;
-	for(bid=0;bid<MAX_NUM_BOARDS && sid<nstations;bid++) {
+	for(bid=0;bid<MAX_NUM_STATION_BYTES && sid<nstations;bid++) {
 		for(s=0;s<8 && sid<nstations;s++,sid++) {
 			memset(&at0, 0xFF, sizeof(at0));
 			ty0 = 0xFF;
@@ -1801,19 +1854,19 @@ void OpenSprinkler::attribs_load() {
 	unsigned char bid, s, sid=0;
 	StationAttrib at;
 	unsigned char ty;
-	memset(attrib_mas, 0, nboards);
+	memset(attrib_mas, 0, sizeof(attrib_mas));
 	memset(attrib_igs, 0, sizeof(attrib_igs));
-	memset(attrib_mas2, 0, nboards);
-	memset(attrib_mas3, 0, nboards);
-	memset(attrib_mas4, 0, nboards);
-	memset(attrib_igrd, 0, nboards);
-	memset(attrib_dis, 0, nboards);
-	memset(attrib_spe, 0, nboards);
-	memset(attrib_bundle, 0, nboards);
+	memset(attrib_mas2, 0, sizeof(attrib_mas2));
+	memset(attrib_mas3, 0, sizeof(attrib_mas3));
+	memset(attrib_mas4, 0, sizeof(attrib_mas4));
+	memset(attrib_igrd, 0, sizeof(attrib_igrd));
+	memset(attrib_dis, 0, sizeof(attrib_dis));
+	memset(attrib_spe, 0, sizeof(attrib_spe));
+	memset(attrib_bundle, 0, sizeof(attrib_bundle));
 	memset(attrib_grp, 0, MAX_NUM_STATIONS);
 
-	for(bid=0;bid<MAX_NUM_BOARDS;bid++) {
-		for(s=0;s<8;s++,sid++) {
+	for(bid=0;bid<MAX_NUM_STATION_BYTES;bid++) {
+		for(s=0;s<8 && sid<MAX_NUM_STATIONS;s++,sid++) {
 			file_read_block(STATIONS_FILENAME, &at, (uint32_t)sid*sizeof(StationData)+offsetof(StationData, attrib), sizeof(StationAttrib));
 			attrib_mas[bid] |= (at.mas<<s);
 			attrib_igs[0][bid] |= (at.igs<<s);
@@ -1987,6 +2040,9 @@ void OpenSprinkler::switch_rfstation(RFStationData *data, bool turnon) {
 void OpenSprinkler::switch_gpiostation(GPIOStationData *data, bool turnon) {
 	unsigned char gpio = (data->pin[0] - '0') * 10 + (data->pin[1] - '0');
 	unsigned char activeState = data->active - '0';
+	if(osboard::active().station_logic.invert_onboard_outputs) {
+		activeState = 1 - activeState;
+	}
 
 	pinMode(gpio, OUTPUT);
 	if (turnon)
@@ -2626,7 +2682,7 @@ void OpenSprinkler::iopts_load() {
 	if (load_count > NUM_IOPTS) load_count = NUM_IOPTS;
 	file_read_block(IOPTS_FILENAME, iopts, 0, load_count);
 	nboards = iopts[IOPT_EXT_BOARDS]+1;
-	nstations = nboards * 8;
+	nstations = station_count_for_boards(nboards);
 	status.enabled = iopts[IOPT_DEVICE_ENABLE];
 	iopts[IOPT_FW_VERSION] = OS_FW_VERSION;
 	iopts[IOPT_FW_MINOR] = OS_FW_MINOR;
@@ -2671,7 +2727,7 @@ bool OpenSprinkler::iopts_save() {
 	bool ok = file_write_block(IOPTS_FILENAME, iopts, 0, NUM_IOPTS);
 	if (!ok) return false;
 	nboards = iopts[IOPT_EXT_BOARDS]+1;
-	nstations = nboards * 8;
+	nstations = station_count_for_boards(nboards);
 	status.enabled = iopts[IOPT_DEVICE_ENABLE];
 	return true;
 }
@@ -3741,6 +3797,9 @@ void OpenSprinkler::lcd_set_brightness(unsigned char value) {
 		if(iopts[IOPT_LCD_DIMMING]==0) lcd.displayOff();
 		else { lcd.displayOn();lcd.setBrightness(iopts[IOPT_LCD_DIMMING]); }
 	}
+#if defined(ESP32)
+	lcd_dimmed = (value == 0);
+#endif
 }
 
 #if defined(USE_DISPLAY)
@@ -3812,12 +3871,40 @@ void OpenSprinkler::toggle_screen_led() {
 	set_screen_led(!status);
 }
 
-void OpenSprinkler::toggle_sys_led() {
-	if (osboard::active().pins.system_led && osboard::active().pins.system_led != 255) {
-		static byte status = 0;
-		status = 1-status;
-		digitalWrite(osboard::active().pins.system_led, (status ? HIGH : LOW));
+void OpenSprinkler::toggle_sys_led(bool display_off) {
+	const uint8_t pin = osboard::active().pins.system_led;
+	if (pin == 0 || pin == osboard::UNUSED_PIN) return;
+
+	static byte heartbeat_on = 0;
+	heartbeat_on = 1-heartbeat_on;
+#if defined(ESP32)
+	if (osboard::has(osboard::CAP_RGB_SYSTEM_LED)) {
+		const uint8_t brightness =
+			static_cast<uint8_t>((RGB_SYSTEM_LED_BRIGHTNESS * 255U + 50U) / 100U);
+		bool zone_active = false;
+		for (uint16_t sid = 0; sid < nstations; sid++) {
+			if (applied_station_bits[sid >> 3] & (1U << (sid & 7))) {
+				zone_active = true;
+				break;
+			}
+		}
+		uint8_t red = 0;
+		uint8_t green = 0;
+		uint8_t blue = 0;
+		if (heartbeat_on) {
+			if (status.rain_delayed) {
+				red = green = brightness;
+			} else if (zone_active || display_off) {
+				red = blue = brightness;
+			} else {
+				green = brightness;
+			}
+		}
+		rgbLedWrite(pin, red, green, blue);
+		return;
 	}
+#endif
+	digitalWrite(pin, (heartbeat_on ? HIGH : LOW));
 }
 
 void OpenSprinkler::set_screen_led(unsigned char status) {

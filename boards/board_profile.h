@@ -2,6 +2,7 @@
 
 #include <stdint.h>
 #include "../boards/board_extra_defs.h"
+#include "os4_pinout.h"
 
 namespace osboard {
 
@@ -22,6 +23,7 @@ enum Capability : uint8_t {
 	CAP_NONE = 0,
 	CAP_ETHERNET = 1 << 0,
 	CAP_WIFI_ROAMING = 1 << 1,
+	CAP_RGB_SYSTEM_LED = 1 << 2,
 };
 
 struct BoardPins {
@@ -39,14 +41,23 @@ struct BoardPins {
 	uint8_t system_led;
 };
 
+struct StationLogic {
+	bool invert_onboard_outputs;
+	bool invert_main_outputs;
+	bool invert_expansion_outputs;
+};
+
 struct BoardProfile {
 	BoardPins pins;
 	uint8_t sensor_count;
 	uint8_t capabilities;
+	uint8_t direct_zone_pins[2];
+	StationLogic station_logic;
 };
 
 static_assert(sizeof(BoardPins) == 20, "BoardPins must remain compact");
-static_assert(sizeof(BoardProfile) == 22, "BoardProfile must remain compact");
+static_assert(sizeof(StationLogic) == 3, "StationLogic must remain compact");
+static_assert(sizeof(BoardProfile) == 27, "BoardProfile must remain compact");
 
 const BoardProfile& active();
 void select(ProfileId id);
@@ -80,21 +91,11 @@ constexpr uint8_t OS32_SHIFT_CLOCK_PIN = IO_EXPANDER_PIN_BASE + 10;
 constexpr uint8_t OS32_SHIFT_DATA_PIN = IO_EXPANDER_PIN_BASE + 11;
 constexpr uint8_t OS32_BOOST_SELECT_PIN = IO_EXPANDER_PIN_BASE + 8;
 
-// OpenSprinkler v4.0 (ESP32-C6). AC and DC use the same PCA9555 address;
+// OpenSprinkler v4.0 hardware. AC and DC use the same PCA9555 address;
 // CH224 detection selects the power type at runtime.
 constexpr uint8_t OS40_HARDWARE_VERSION = 40;
 constexpr uint16_t OS40_IO_CONFIG = 0xFF00;
 constexpr uint16_t OS40_IO_OUTPUT = 0x0000;
-constexpr uint8_t OS40_CURRENT_SENSE_PIN = 0;
-constexpr uint8_t OS40_EXTERNAL_FLASH_CS_PIN = 8;
-constexpr uint8_t OS40_ETHERNET_IRQ_PIN = 10;
-constexpr uint8_t OS40_ETHERNET_RESET_PIN = 11;
-constexpr uint8_t OS40_ETHERNET_CS_PIN = 18;
-constexpr uint8_t OS40_SPI_MOSI_PIN = 19;
-constexpr uint8_t OS40_SPI_MISO_PIN = 20;
-constexpr uint8_t OS40_SPI_CLOCK_PIN = 21;
-constexpr uint8_t OS40_I2C_CLOCK_PIN = 22;
-constexpr uint8_t OS40_I2C_DATA_PIN = 23;
 
 constexpr uint8_t OSPI_SHIFT_LATCH_PIN = 22;
 constexpr uint8_t OSPI_SHIFT_DATA_PIN = 27;

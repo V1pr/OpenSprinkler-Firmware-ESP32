@@ -91,7 +91,7 @@ static inline void loop_otf(bool network_available = true) {
 }
 #endif
 
-static uint16_t sys_led_blink_ms = LED_SLOW_BLINK;
+static uint16_t sys_led_status_blink_ms = LED_SLOW_BLINK;
 
 #define STRINGIFY(x) #x
 #define TOSTRING(x) STRINGIFY(x)
@@ -210,21 +210,26 @@ void ui_state_machine() {
 	if(millis() - last_usm <= UI_STATE_MACHINE_INTERVAL) { return; }
 	last_usm = millis();
 
+	const bool system_display_off = !os.button_timeout &&
+		os.iopts[IOPT_LCD_DIMMING] == 0;
+	const uint16_t sys_led_blink_ms = system_display_off ?
+		LED_SLOW_BLINK : sys_led_status_blink_ms;
+
 	// process screen led
 	static uint32_t led_toggle_prev = 0;
 	if(led_blink_ms) {
 		uint32_t tm = millis();
 		if(tm - led_toggle_prev > led_blink_ms) { // overflow proof timeout
 			os.toggle_screen_led();
-			os.toggle_sys_led();
 			led_toggle_prev = tm;
 		}
 	}
-	if (osboard::active().pins.system_led) {
+	if (osboard::active().pins.system_led &&
+		osboard::active().pins.system_led != osboard::UNUSED_PIN) {
 		static ulong sys_led_toggle_timeout = 0;
 		if(sys_led_blink_ms) {
 			if(millis()>sys_led_toggle_timeout) {
-				os.toggle_sys_led();
+				os.toggle_sys_led(system_display_off);
 				sys_led_toggle_timeout = millis() + sys_led_blink_ms;
 			}
 		}
@@ -232,7 +237,11 @@ void ui_state_machine() {
 
 
 	if (!os.button_timeout) {
+#if defined(ESP32)
+		if (!os.lcd_dimmed) os.lcd_set_brightness(0);
+#else
 		os.lcd_set_brightness(0);
+#endif
 		ui_state = UI_STATE_DEFAULT;  // also recover to default state
 	}
 
@@ -240,9 +249,6 @@ void ui_state_machine() {
 	unsigned char button = os.button_read(BUTTON_WAIT_HOLD);
 
 	if (button & BUTTON_FLAG_DOWN) {  // repond only to button down events
-		#if defined(ESP32)
-		os.lcd_dimmed = false;
-		#endif
 		os.button_timeout = LCD_BACKLIGHT_TIMEOUT;
 		os.lcd_set_brightness(1);
 	} else {
@@ -548,6 +554,10 @@ static uint16_t pending_overcurrent_value = 0;
 
 void overcurrent_monitor() {
 #if defined(ARDUINO)
+	if (!os.status.has_curr_sense) {
+		curr_alert_sid = 0;
+		return;
+	}
 	// If a zone is turning on, do immediate overcurrent monitoring here for ~50ms
 	if (curr_alert_sid) {
 		int16_t imax = os.get_imax();
@@ -745,6 +755,7 @@ void do_loop()
 	}
 
 	#if defined(ARDUINO)
+	if (os.status.has_curr_sense) {
 	{
 		uint32_t tn = millis();
 		if((int32_t)(tn-currpoll_timeout) > 0) { // overflow proof timeout
@@ -759,6 +770,7 @@ void do_loop()
 				currpoll_timeout = tn+CURRPOLL_INTERVAL;
 			}
 		}
+	}
 	}
 #endif
 
@@ -807,14 +819,16 @@ void do_loop()
 			dns->start(53, "*", WiFi.softAPIP());
 			os.state = OS_STATE_CONNECTED;
 			connecting_timeout = 0;
-			if (osboard::active().pins.system_led) {
-				sys_led_blink_ms = 2000;
+			if (osboard::active().pins.system_led &&
+				osboard::active().pins.system_led != osboard::UNUSED_PIN) {
+				sys_led_status_blink_ms = 2000;
 			}
 			
 		} else {
 			led_blink_ms = LED_SLOW_BLINK;
-			if ( osboard::active().pins.system_led ) {
-				sys_led_blink_ms = LED_SLOW_BLINK;
+			if (osboard::active().pins.system_led &&
+				osboard::active().pins.system_led != osboard::UNUSED_PIN) {
+				sys_led_status_blink_ms = LED_SLOW_BLINK;
 			}
 			DEBUG_PRINTLN(F("Setting up WiFi client"));
 			#if defined(ESP32)
@@ -844,8 +858,9 @@ void do_loop()
 
 	case OS_STATE_TRY_CONNECT:
 		led_blink_ms = LED_SLOW_BLINK;
-		if ( osboard::active().pins.system_led) {
-			sys_led_blink_ms = LED_FAST_BLINK;
+		if (osboard::active().pins.system_led &&
+			osboard::active().pins.system_led != osboard::UNUSED_PIN) {
+			sys_led_status_blink_ms = LED_FAST_BLINK;
 		}
 		#if defined(ESP32)
 		if(WiFi.getMode()!=WIFI_AP_STA) WiFi.mode(WIFI_AP_STA);
@@ -869,8 +884,9 @@ void do_loop()
 			wifi_bssid_fallback_at = 0;
 			#endif
 			led_blink_ms = 0;
-			if ( osboard::active().pins.system_led ) {
-				sys_led_blink_ms = LED_SLOW_BLINK;
+			if (osboard::active().pins.system_led &&
+				osboard::active().pins.system_led != osboard::UNUSED_PIN) {
+				sys_led_status_blink_ms = LED_SLOW_BLINK;
 			}
 			os.set_screen_led(LOW);
 			os.lcd.clear();
@@ -1160,32 +1176,31 @@ void do_loop()
 				pd.station_qid[sid]=qid;
 			}
 			// next, go through the stations and perform time keeping
-			for(bid=0;bid<os.nboards; bid++) {
+			for(sid=0;sid<os.nstations;sid++) {
+				bid = sid >> 3;
+				s = sid & 0x07;
 				bitvalue = os.station_bits[bid];
-				for(s=0;s<8;s++) {
-					unsigned char sid = bid*8+s;
 
-					// skip master stations and any station that's not in the queue
-					if (os.is_master_station(sid)) continue;
-					if (pd.station_qid[sid]==255) continue;
+				// skip master stations and any station that's not in the queue
+				if (os.is_master_station(sid)) continue;
+				if (pd.station_qid[sid]==255) continue;
 
-					q = pd.queue + pd.station_qid[sid];
+				q = pd.queue + pd.station_qid[sid];
 
-					// if current station is not running, check if we should turn it on
-					if(!((bitvalue >> s) & 1)) {
-						if (curr_time >= q->st && curr_time < q->st+q->dur) {
-							turn_on_station(sid, q->st+q->dur-curr_time); // the last parameter is expected run time
-						} //if curr_time > scheduled_start_time
-					} // if current station is not running
+				// if current station is not running, check if we should turn it on
+				if(!((bitvalue >> s) & 1)) {
+					if (curr_time >= q->st && curr_time < q->st+q->dur) {
+						turn_on_station(sid, q->st+q->dur-curr_time); // the last parameter is expected run time
+					} //if curr_time > scheduled_start_time
+				} // if current station is not running
 
-					// check if this station should be turned off
-					if (q->st > 0) {
-						if (curr_time >= q->st+q->dur) {
-							turn_off_station(sid, curr_time);
-						}
+				// check if this station should be turned off
+				if (q->st > 0) {
+					if (curr_time >= q->st+q->dur) {
+						turn_off_station(sid, curr_time);
 					}
-				}//end_s
-			}//end_bid
+				}
+			}//end_station
 
 			// finally, go through the queue again and clear up elements marked for removal
 			int qi;

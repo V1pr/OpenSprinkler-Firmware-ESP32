@@ -11,7 +11,11 @@ extern OpenSprinkler os;
 namespace {
 
 uint8_t cached_master_masks[MAX_NUM_STATIONS];
-uint8_t cached_master_valid[MAX_NUM_BOARDS];
+uint8_t cached_master_valid[MAX_NUM_STATION_BYTES];
+
+size_t station_storage_bytes() {
+	return static_cast<size_t>((os.nstations + 7) / 8);
+}
 
 int8_t hex_value(char value) {
 	if (value >= '0' && value <= '9') return value - '0';
@@ -79,16 +83,15 @@ bool bundle_is_station(uint8_t sid) {
 }
 
 bool bundle_read_members(uint8_t leader_sid, uint8_t* members, size_t member_bytes) {
-	if (!members || member_bytes < os.nboards || !bundle_is_station(leader_sid)) return false;
+	if (!members || member_bytes < station_storage_bytes() || !bundle_is_station(leader_sid)) return false;
 	memset(members, 0, member_bytes);
-	char encoded[MAX_NUM_BOARDS * 2 + 1] = {};
-	const size_t encoded_length = os.nboards * 2;
+	char encoded[MAX_NUM_STATION_BYTES * 2 + 1] = {};
+	const size_t encoded_length = station_storage_bytes() * 2;
 	const uint32_t offset = static_cast<uint32_t>(leader_sid) * sizeof(StationData) +
 		offsetof(StationData, sped);
 	if (!file_read_block(STATIONS_FILENAME, encoded, offset, encoded_length)) return false;
 	encoded[encoded_length] = 0;
-	// A later zone-expander addition increases nboards. Preserve the existing
-	// membership and treat newly available board bytes as zero.
+	// Preserve existing membership when new station bytes are added.
 	size_t stored_length = 0;
 	while (stored_length < encoded_length && encoded[stored_length]) stored_length++;
 	if (stored_length & 1) return false;
@@ -97,14 +100,14 @@ bool bundle_read_members(uint8_t leader_sid, uint8_t* members, size_t member_byt
 
 bool bundle_claims_station(uint8_t leader_sid, uint8_t member_sid) {
 	if (member_sid >= os.nstations) return false;
-	uint8_t members[MAX_NUM_BOARDS] = {};
+	uint8_t members[MAX_NUM_STATION_BYTES] = {};
 	return bundle_read_members(leader_sid, members, sizeof(members)) &&
 		membership_bit(members, member_sid) && member_is_eligible(member_sid);
 }
 
 bool bundle_station_is_referenced(uint8_t sid) {
 	if (sid >= os.nstations) return false;
-	uint8_t members[MAX_NUM_BOARDS] = {};
+	uint8_t members[MAX_NUM_STATION_BYTES] = {};
 	for (uint8_t leader = 0; leader < os.nstations; leader++) {
 		if (bundle_read_members(leader, members, sizeof(members)) && membership_bit(members, sid)) {
 			return true;
@@ -115,9 +118,16 @@ bool bundle_station_is_referenced(uint8_t sid) {
 
 bool bundle_validate_definition(uint8_t leader_sid, const char* encoded) {
 	if (leader_sid >= os.nstations || os.is_master_station(leader_sid) || !encoded) return false;
-	uint8_t members[MAX_NUM_BOARDS] = {};
+	uint8_t members[MAX_NUM_STATION_BYTES] = {};
 	const size_t encoded_length = strlen(encoded);
-	if (!bundle_decode_hex(encoded, encoded_length, members, os.nboards)) return false;
+	const size_t station_bytes = station_storage_bytes();
+	const size_t legacy_bytes = os.nboards;
+	if (encoded_length == legacy_bytes * 2) {
+		if (!bundle_decode_hex(encoded, encoded_length, members, legacy_bytes)) return false;
+	} else if (encoded_length != station_bytes * 2 ||
+		!bundle_decode_hex(encoded, encoded_length, members, station_bytes)) {
+		return false;
+	}
 	if (membership_bit(members, leader_sid)) return false;
 	for (uint8_t sid = 0; sid < os.nstations; sid++) {
 		if (!membership_bit(members, sid)) continue;
@@ -129,7 +139,7 @@ bool bundle_validate_definition(uint8_t leader_sid, const char* encoded) {
 
 uint16_t bundle_minimum_duration(uint8_t leader_sid) {
 	if (!bundle_is_station(leader_sid)) return 0;
-	uint8_t members[MAX_NUM_BOARDS] = {};
+	uint8_t members[MAX_NUM_STATION_BYTES] = {};
 	if (!bundle_read_members(leader_sid, members, sizeof(members))) return 1;
 	uint16_t eligible_members = 0;
 	for (uint8_t sid = 0; sid < os.nstations; sid++) {
@@ -147,7 +157,7 @@ uint8_t bundle_master_mask(uint8_t leader_sid) {
 	for (uint8_t master = 0; master < NUM_MASTER_ZONES; master++) {
 		if (os.bound_to_master(leader_sid, master)) mask |= uint8_t(1) << master;
 	}
-	uint8_t members[MAX_NUM_BOARDS] = {};
+	uint8_t members[MAX_NUM_STATION_BYTES] = {};
 	if (bundle_read_members(leader_sid, members, sizeof(members))) {
 		for (uint8_t sid = 0; sid < os.nstations; sid++) {
 			if (!membership_bit(members, sid) || !member_is_eligible(sid)) continue;
@@ -168,9 +178,10 @@ bool bundle_bound_to_master(uint8_t sid, uint8_t master_index) {
 }
 
 void bundle_resolve(uint8_t* derived_bits, size_t derived_bytes) {
-	if (!derived_bits || derived_bytes < os.nboards) return;
+	const size_t station_bytes = station_storage_bytes();
+	if (!derived_bits || derived_bytes < station_bytes) return;
 	memset(derived_bits, 0, derived_bytes);
-	uint8_t members[MAX_NUM_BOARDS] = {};
+	uint8_t members[MAX_NUM_STATION_BYTES] = {};
 	for (uint8_t leader = 0; leader < os.nstations; leader++) {
 		if (!bundle_is_station(leader) || !os.is_running(leader) ||
 			!os.get_applied_station_bit(leader)) continue;

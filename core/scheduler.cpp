@@ -131,10 +131,12 @@ void turn_off_station(unsigned char sid, time_os_t curr_time, unsigned char shif
 	}
 
 	#if defined(ARDUINO)
+	if (os.status.has_curr_sense) {
 	int16_t current = (int16_t)os.read_current(true);
 	int16_t imin = os.get_imin();
 	if((current < imin) && (os.hw_type==HW_TYPE_AC || os.hw_type==HW_TYPE_DC)) {
 		notif.add(NOTIFY_CURR_ALERT, sid, current, CURR_ALERT_TYPE_UNDER);
+	}
 	}
 	#endif
 
@@ -179,29 +181,28 @@ void process_dynamic_events(time_os_t curr_time) {
 	}
 
 	unsigned char sid, s, bid, qid, igrd;
-	for(bid=0;bid<os.nboards;bid++) {
+	for (sid = 0; sid < os.nstations; sid++) {
+		bid = sid >> 3;
+		s = sid & 0x07;
 		igrd = os.attrib_igrd[bid];
-		for(s=0;s<8;s++) {
-			sid=bid*8+s;
-			if (os.is_master_station(sid)) continue;
-			qid = pd.station_qid[sid];
-			if(qid==255) continue;
-			RuntimeQueueStruct *q = pd.queue + qid;
+		if (os.is_master_station(sid)) continue;
+		qid = pd.station_qid[sid];
+		if (qid == 255) continue;
+		RuntimeQueueStruct *q = pd.queue + qid;
 
-			if(q->pid>=MANUAL_PID) continue;
-			if(!en) {
-				q->deque_time=curr_time;
+		if (q->pid >= MANUAL_PID) continue;
+		if (!en) {
+			q->deque_time = curr_time;
+			turn_off_station(sid, curr_time);
+		}
+		if (rd && !(igrd & (1 << s))) {
+			q->deque_time = curr_time;
+			turn_off_station(sid, curr_time);
+		}
+		for (uint8_t i = 0; i < NUM_SENSORS; i++) {
+			if (sn[i] && !(os.attrib_igs[i][bid] & (1 << s))) {
+				q->deque_time = curr_time;
 				turn_off_station(sid, curr_time);
-			}
-			if(rd && !(igrd&(1<<s))) {
-				q->deque_time=curr_time;
-				turn_off_station(sid, curr_time);
-			}
-			for (uint8_t i = 0; i < NUM_SENSORS; i++) {
-				if (sn[i] && !(os.attrib_igs[i][bid] & (1<<s))) {
-					q->deque_time = curr_time;
-					turn_off_station(sid, curr_time);
-				}
 			}
 		}
 	}

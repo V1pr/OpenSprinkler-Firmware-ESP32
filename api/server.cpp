@@ -727,10 +727,10 @@ void server_json_controller_main(OTF_PARAMS_DEF) {
 
 	bfill.emit_p(PSTR("\"sbits\":["));
 	// print sbits
-	for(bid=0;bid<os.nboards;bid++)
+	for(bid=0;bid<(os.nstations+7)/8;bid++)
 		bfill.emit_p(PSTR("$D,"), os.applied_station_bits[bid]);
 	bfill.emit_p(PSTR("0],\"bap\":["));
-	for(bid=0;bid<os.nboards;bid++)
+	for(bid=0;bid<(os.nstations+7)/8;bid++)
 		bfill.emit_p(PSTR("$D,"), os.applied_station_bits[bid] & os.bundle_station_bits[bid]);
 	bfill.emit_p(PSTR("0],\"ps\":["));
 	// print ps
@@ -1150,9 +1150,10 @@ void server_json_status_main() {
 		if(sid!=os.nstations-1) bfill.emit_p(PSTR(","));
 	}
 	bfill.emit_p(PSTR("],\"bap\":["));
-	for (unsigned char bid = 0; bid < os.nboards; bid++) {
+	const unsigned char station_bytes = static_cast<unsigned char>((os.nstations + 7) / 8);
+	for (unsigned char bid = 0; bid < station_bytes; bid++) {
 		bfill.emit_p(PSTR("$D"), os.applied_station_bits[bid] & os.bundle_station_bits[bid]);
-		if (bid != os.nboards - 1) bfill.emit_p(PSTR(","));
+		if (bid != station_bytes - 1) bfill.emit_p(PSTR(","));
 	}
 	bfill.emit_p(PSTR("],\"nstations\":$D}"), os.nstations);
 }

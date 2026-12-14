@@ -10,22 +10,25 @@
 
 namespace {
 
+unsigned char station_byte_count() {
+	return static_cast<unsigned char>((os.nstations + 7) / 8);
+}
+
 void emit_board_attribute(const char* name, unsigned char* attribute) {
 	bfill.emit_p(PSTR("\"$F\":["), name);
-	for (unsigned char index = 0; index < os.nboards; index++) {
+	const unsigned char bytes = station_byte_count();
+	for (unsigned char index = 0; index < bytes; index++) {
 		bfill.emit_p(PSTR("$D"), attribute[index]);
-		if (index != os.nboards - 1) bfill.emit_p(PSTR(","));
+		if (index != bytes - 1) bfill.emit_p(PSTR(","));
 	}
 	bfill.emit_p(PSTR("],"));
 }
 
 void emit_station_attribute(const char* name, unsigned char* attribute) {
 	bfill.emit_p(PSTR("\"$F\":["), name);
-	for (unsigned char board = 0; board < os.nboards; board++) {
-		for (unsigned char station = 0; station < 8; station++) {
-			bfill.emit_p(PSTR("$D"), attribute[board * 8 + station]);
-			if (board != os.nboards - 1 || station < 7) bfill.emit_p(PSTR(","));
-		}
+	for (unsigned char sid = 0; sid < os.nstations; sid++) {
+		bfill.emit_p(PSTR("$D"), attribute[sid]);
+		if (sid != os.nstations - 1) bfill.emit_p(PSTR(","));
 	}
 	bfill.emit_p(PSTR("],"));
 }
@@ -33,7 +36,7 @@ void emit_station_attribute(const char* name, unsigned char* attribute) {
 void change_board_attribute(const OTF::Request& request, char prefix, unsigned char* attribute) {
 	char key[6] = {0};
 	key[0] = prefix;
-	for (unsigned char board = 0; board < os.nboards; board++) {
+	for (unsigned char board = 0; board < station_byte_count(); board++) {
 		snprintf(key + 1, 4, "%d", board);
 		if (findKeyVal(request, tmp_buffer, TMP_BUFFER_SIZE, key)) attribute[board] = atoi(tmp_buffer);
 	}
@@ -41,19 +44,16 @@ void change_board_attribute(const OTF::Request& request, char prefix, unsigned c
 
 bool change_station_groups(const OTF::Request& request) {
 	char key[6] = {'g', 0};
-	for (unsigned char board = 0; board < os.nboards; board++) {
-		for (unsigned char station = 0; station < 8; station++) {
-			unsigned char sid = board * 8 + station;
-			snprintf(key + 1, 4, "%d", sid);
-			if (findKeyVal(request, tmp_buffer, TMP_BUFFER_SIZE, key)) {
-				char* end = nullptr;
-				long group = strtol(tmp_buffer, &end, 10);
-				if (!tmp_buffer[0] || *end ||
-					!((group >= 0 && group < NUM_SEQ_GROUPS) || group == PARALLEL_GROUP_ID)) {
-					return false;
-				}
-				os.attrib_grp[sid] = (unsigned char)group;
+	for (unsigned char sid = 0; sid < os.nstations; sid++) {
+		snprintf(key + 1, 4, "%d", sid);
+		if (findKeyVal(request, tmp_buffer, TMP_BUFFER_SIZE, key)) {
+			char* end = nullptr;
+			long group = strtol(tmp_buffer, &end, 10);
+			if (!tmp_buffer[0] || *end ||
+				!((group >= 0 && group < NUM_SEQ_GROUPS) || group == PARALLEL_GROUP_ID)) {
+				return false;
 			}
+			os.attrib_grp[sid] = (unsigned char)group;
 		}
 	}
 	return true;
@@ -199,7 +199,7 @@ void server_change_stations(OTF_PARAMS_DEF) {
 	}
 
 	change_board_attribute(FKV_SOURCE, 'p', os.attrib_spe);
-	for (unsigned char board = 0; board < os.nboards; board++) {
+	for (unsigned char board = 0; board < station_byte_count(); board++) {
 		os.attrib_spe[board] |= os.attrib_bundle[board];
 	}
 	bundle_invalidate();
